@@ -26,19 +26,19 @@ DAFTAR_MODEL = [
     "gemini-2.5-flash"
 ]
 
-# --- TOOL PEMBUAT GAMBAR GRATIS (TANPA BILLING API) ---
+# --- TOOL PEMBUAT GAMBAR GRATIS (MODEL FLUX LEBIH TAJAM) ---
 def buat_gambar_ai(deskripsi_gambar_inggris: str) -> str:
     """Menghasilkan atau membuat gambar baru dari deskripsi teks (poster, banner, ilustrasi, foto, logo).
     Gunakan fungsi ini setiap kali user meminta dibuatkan gambar, desain visual, banner, atau ilustrasi.
 
     Args:
-        deskripsi_gambar_inggris: Terjemahkan dan perjelas permintaan gambar user ke dalam bahasa Inggris yang detail (gaya visual, warna, komposisi, pencahayaan).
+        deskripsi_gambar_inggris: Deskripsi visual yang sangat detail dalam bahasa Inggris. Jika ada teks/tulisan di dalam desain, wajib diapit tanda kutip tunggal seperti text 'SELAMAT DATANG'.
     """
     try:
         prompt_encoded = urllib.parse.quote(deskripsi_gambar_inggris)
-        url = f"https://image.pollinations.ai/prompt/{prompt_encoded}?width=1280&height=720&nologo=true"
+        url = f"https://image.pollinations.ai/prompt/{prompt_encoded}?width=1280&height=720&model=flux&enhance=true&nologo=true"
         
-        response = requests.get(url, timeout=45)
+        response = requests.get(url, timeout=60)
         if response.status_code == 200 and response.content:
             st.session_state.generated_image_bytes = response.content
             return "Gambar berhasil dibuat dan sudah ditampilkan ke layar user."
@@ -56,7 +56,8 @@ def get_web_chat_config() -> types.GenerateContentConfig:
         "Gunakan bahasa Indonesia sehari-hari yang natural.\n\n"
         "ATURAN TOOLS:\n"
         "1. Jika user memberi fakta baru atau minta 'catat'/'inget', panggil `simpan_fakta_baru`.\n"
-        "2. Jika user minta dibuatkan gambar, banner, desain, atau ilustrasi, WAJIB panggil tool `buat_gambar_ai` dengan prompt bahasa Inggris yang detail, jangan bilang tidak bisa.\n"
+        "2. Jika user minta dibuatkan gambar, banner, desain, atau ilustrasi, WAJIB panggil tool `buat_gambar_ai`. "
+        "Saat menyusun `deskripsi_gambar_inggris`, tulis dalam bahasa Inggris yang detail: sebutkan gaya desain (misal: 'modern minimalist event banner design, clean layout, professional graphic design, high resolution'), warna latar, elemen dekorasi, dan jika ada teks wajib ditulis persis seperti: with clear bold sans-serif typography reading 'SELAMAT DATANG'.\n"
         "3. Gunakan daftar FAKTA PERMANEN berikut dalam percakapan:\n"
         f"{daftar_fakta}"
     )
