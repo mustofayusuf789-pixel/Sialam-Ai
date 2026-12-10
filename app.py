@@ -1,5 +1,7 @@
 import os
 import time
+import urllib.parse
+import requests
 import streamlit as st
 from dotenv import load_dotenv
 from google import genai
@@ -24,7 +26,7 @@ DAFTAR_MODEL = [
     "gemini-2.5-flash"
 ]
 
-# --- TOOL PEMBUAT GAMBAR ---
+# --- TOOL PEMBUAT GAMBAR GRATIS (TANPA BILLING API) ---
 def buat_gambar_ai(deskripsi_gambar_inggris: str) -> str:
     """Menghasilkan atau membuat gambar baru dari deskripsi teks (poster, banner, ilustrasi, foto, logo).
     Gunakan fungsi ini setiap kali user meminta dibuatkan gambar, desain visual, banner, atau ilustrasi.
@@ -33,34 +35,16 @@ def buat_gambar_ai(deskripsi_gambar_inggris: str) -> str:
         deskripsi_gambar_inggris: Terjemahkan dan perjelas permintaan gambar user ke dalam bahasa Inggris yang detail (gaya visual, warna, komposisi, pencahayaan).
     """
     try:
-        # Coba pakai Imagen 3 dulu
-        result = client.models.generate_images(
-            model="imagen-3.0-generate-002",
-            prompt=deskripsi_gambar_inggris,
-            config=types.GenerateImagesConfig(
-                number_of_images=1,
-                output_mime_type="image/png",
-                aspect_ratio="16:9",
-            )
-        )
-        for generated_image in result.generated_images:
-            st.session_state.generated_image_bytes = generated_image.image.image_bytes
+        prompt_encoded = urllib.parse.quote(deskripsi_gambar_inggris)
+        url = f"https://image.pollinations.ai/prompt/{prompt_encoded}?width=1280&height=720&nologo=true"
+        
+        response = requests.get(url, timeout=45)
+        if response.status_code == 200 and response.content:
+            st.session_state.generated_image_bytes = response.content
             return "Gambar berhasil dibuat dan sudah ditampilkan ke layar user."
-    except Exception as e1:
-        # Fallback jika Imagen tidak aktif di tier API key, gunakan Gemini multimodal image
-        try:
-            res = client.models.generate_content(
-                model="gemini-2.5-flash-image",
-                contents=deskripsi_gambar_inggris,
-                config=types.GenerateContentConfig(response_modalities=["IMAGE"])
-            )
-            for part in res.candidates[0].content.parts:
-                if part.inline_data:
-                    st.session_state.generated_image_bytes = part.inline_data.data
-                    return "Gambar berhasil dibuat dan sudah ditampilkan ke layar user."
-        except Exception as e2:
-            return f"Gagal membuat gambar karena limit API tier saat ini: {e1} | {e2}"
-    return "Gagal menghasilkan gambar."
+        return f"Server gambar merespons kode {response.status_code}."
+    except Exception as e:
+        return f"Gagal mengambil gambar: {e}"
 
 def get_web_chat_config() -> types.GenerateContentConfig:
     memori_terkini = load_memori()
