@@ -1,8 +1,7 @@
 import os
 import time
-import urllib.parse
-import requests
 import streamlit as st
+import streamlit.components.v1 as components
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -12,7 +11,7 @@ load_dotenv()
 
 st.set_page_config(page_title="Si Alam - AI Assistant", page_icon="🌌", layout="centered")
 st.title("🌌 Si Alam")
-st.caption("Sang Pengendali Alam Semesta • Auto-Memory, Multimodal & Image Gen")
+st.caption("Sang Pengendali Alam Semesta • Auto-Memory, Multimodal & Canvas Designer")
 
 @st.cache_resource
 def get_client():
@@ -26,25 +25,76 @@ DAFTAR_MODEL = [
     "gemini-2.5-flash"
 ]
 
-# --- TOOL PEMBUAT GAMBAR GRATIS (MODEL FLUX LEBIH TAJAM) ---
-def buat_gambar_ai(deskripsi_gambar_inggris: str) -> str:
-    """Menghasilkan atau membuat gambar baru dari deskripsi teks (poster, banner, ilustrasi, foto, logo).
-    Gunakan fungsi ini setiap kali user meminta dibuatkan gambar, desain visual, banner, atau ilustrasi.
+# --- TOOL CANVAS DESIGNER (HTML/CSS + AUTO PNG DOWNLOAD) ---
+def render_desain_banner(kode_html_css: str, judul_desain: str = "desain_si_alam") -> str:
+    """Merender desain visual (banner, poster, kartu ucapan, sertifikat, spanduk) menggunakan HTML & CSS modern yang tajam, presisi, dan bebas typo.
+    Gunakan fungsi ini SETIAP KALI user meminta dibuatkan desain banner, poster, spanduk, kartu, atau visual grafis yang mengandung teks.
 
     Args:
-        deskripsi_gambar_inggris: Deskripsi visual yang sangat detail dalam bahasa Inggris. Jika ada teks/tulisan di dalam desain, wajib diapit tanda kutip tunggal seperti text 'SELAMAT DATANG'.
+        kode_html_css: Kode HTML & CSS lengkap (termasuk Google Fonts jika perlu) untuk elemen desain utama berukuran proporsional (misal width: 100%; aspect-ratio: 16/9 atau 4/5, padding rapi, gradasi elegan, tipografi tegas). Jangan sertakan tag <html> atau <body>, cukup langsung <style> dan <div id="canvas-area">...</div>.
+        judul_desain: Nama file singkat tanpa spasi untuk tombol download PNG (contoh: banner_selamat_datang).
     """
-    try:
-        prompt_encoded = urllib.parse.quote(deskripsi_gambar_inggris)
-        url = f"https://image.pollinations.ai/prompt/{prompt_encoded}?width=1280&height=720&model=flux&enhance=true&nologo=true"
-        
-        response = requests.get(url, timeout=60)
-        if response.status_code == 200 and response.content:
-            st.session_state.generated_image_bytes = response.content
-            return "Gambar berhasil dibuat dan sudah ditampilkan ke layar user."
-        return f"Server gambar merespons kode {response.status_code}."
-    except Exception as e:
-        return f"Gagal mengambil gambar: {e}"
+    st.session_state.generated_html = {
+        "code": kode_html_css,
+        "filename": judul_desain
+    }
+    return "Desain banner/poster HD telah berhasil dirender ke layar user lengkap dengan tombol Download PNG."
+
+def tampilkan_canvas_dengan_download(html_code: str, filename: str, uid: str):
+    """Membungkus HTML desain user dengan html2canvas agar bisa di-download langsung jadi file PNG."""
+    full_widget = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+        <style>
+            * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+            body {{ background: transparent; font-family: system-ui, -apple-system, sans-serif; }}
+            #capture-wrapper {{
+                width: 100%;
+                overflow: hidden;
+                border-radius: 12px;
+                box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+            }}
+            .btn-dl {{
+                margin-top: 10px;
+                padding: 8px 16px;
+                background: #ff4b4b;
+                color: white;
+                border: none;
+                border-radius: 8px;
+                font-size: 14px;
+                font-weight: 600;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+            }}
+            .btn-dl:hover {{ background: #e03e3e; }}
+        </style>
+    </head>
+    <body>
+        <div id="capture-wrapper">
+            {html_code}
+        </div>
+        <button class="btn-dl" onclick="downloadPNG()">⬇️ Download PNG (HD)</button>
+
+        <script>
+            function downloadPNG() {{
+                const target = document.getElementById('capture-wrapper');
+                html2canvas(target, {{ scale: 2, useCORS: true }}).then(canvas => {{
+                    const link = document.createElement('a');
+                    link.download = '{filename}_{uid}.png';
+                    link.href = canvas.toDataURL('image/png');
+                    link.click();
+                }});
+            }}
+        </script>
+    </body>
+    </html>
+    """
+    components.html(full_widget, height=440, scrolling=False)
 
 def get_web_chat_config() -> types.GenerateContentConfig:
     memori_terkini = load_memori()
@@ -56,8 +106,8 @@ def get_web_chat_config() -> types.GenerateContentConfig:
         "Gunakan bahasa Indonesia sehari-hari yang natural.\n\n"
         "ATURAN TOOLS:\n"
         "1. Jika user memberi fakta baru atau minta 'catat'/'inget', panggil `simpan_fakta_baru`.\n"
-        "2. Jika user minta dibuatkan gambar, banner, desain, atau ilustrasi, WAJIB panggil tool `buat_gambar_ai`. "
-        "Saat menyusun `deskripsi_gambar_inggris`, tulis dalam bahasa Inggris yang detail: sebutkan gaya desain (misal: 'modern minimalist event banner design, clean layout, professional graphic design, high resolution'), warna latar, elemen dekorasi, dan jika ada teks wajib ditulis persis seperti: with clear bold sans-serif typography reading 'SELAMAT DATANG'.\n"
+        "2. Jika user minta dibuatkan desain banner, poster, spanduk, atau kartu ucapan, WAJIB panggil tool `render_desain_banner`. "
+        "Buat kode HTML + CSS yang SANGAT ESTETIK, profesional, modern, pakai Google Fonts (seperti Poppins/Playfair Display/Montserrat), warna gradasi mewah, ornamen geometris CSS yang rapi, dan pastikan seluruh teks bahasa Indonesia ejaannya 100% tepat dan kontras terbaca jelas. Atur container utama dengan width: 100%; height: 370px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 32px.\n"
         "3. Gunakan daftar FAKTA PERMANEN berikut dalam percakapan:\n"
         f"{daftar_fakta}"
     )
@@ -65,7 +115,7 @@ def get_web_chat_config() -> types.GenerateContentConfig:
     return types.GenerateContentConfig(
         system_instruction=system_instruction,
         temperature=0.7,
-        tools=[simpan_fakta_baru, hapus_fakta_lama, buat_gambar_ai],
+        tools=[simpan_fakta_baru, hapus_fakta_lama, render_desain_banner],
     )
 
 def kirim_dengan_auto_retry(isi_pesan, history_sekarang):
@@ -96,8 +146,8 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 if "sdk_history" not in st.session_state:
     st.session_state.sdk_history = []
-if "generated_image_bytes" not in st.session_state:
-    st.session_state.generated_image_bytes = None
+if "generated_html" not in st.session_state:
+    st.session_state.generated_html = None
 
 # Sidebar: Buku Takdir
 with st.sidebar:
@@ -122,21 +172,19 @@ for idx, msg in enumerate(st.session_state.messages):
         if msg.get("file_name"):
             st.caption(f"📎 Lampiran: **{msg['file_name']}**")
         if msg.get("image_bytes"):
-            st.image(msg["image_bytes"], use_container_width=True)
-            if msg["role"] == "assistant":
-                st.download_button(
-                    label="⬇️ Download Gambar",
-                    data=msg["image_bytes"],
-                    file_name=f"si_alam_design_{idx}.png",
-                    mime="image/png",
-                    key=f"dl_{idx}"
-                )
+            st.image(msg["image_bytes"], width=300)
+        if msg.get("design_html"):
+            tampilkan_canvas_dengan_download(
+                msg["design_html"]["code"],
+                msg["design_html"]["filename"],
+                str(idx)
+            )
         if msg.get("content"):
             st.markdown(msg["content"])
 
 # Input Chat + Tombol Upload File
 submission = st.chat_input(
-    "Ketik pesan, minta buatin gambar, atau upload file...",
+    "Ketik pesan, minta buatin desain banner, atau upload file...",
     accept_file=True,
     file_type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "csv", "py", "php", "js"]
 )
@@ -183,23 +231,27 @@ if submission:
         st.markdown(prompt_text)
 
     with st.chat_message("assistant"):
-        with st.spinner("Si Alam sedang meracik jawaban..."):
+        with st.spinner("Si Alam sedang meracik jawaban & desain..."):
             try:
-                st.session_state.generated_image_bytes = None
+                st.session_state.generated_html = None
                 jawaban, history_baru = kirim_dengan_auto_retry(
                     isi_pesan_gemini,
                     st.session_state.sdk_history
                 )
                 
-                hasil_gambar = st.session_state.generated_image_bytes
-                if hasil_gambar:
-                    st.image(hasil_gambar, use_container_width=True)
+                hasil_desain = st.session_state.generated_html
+                if hasil_desain:
+                    tampilkan_canvas_dengan_download(
+                        hasil_desain["code"],
+                        hasil_desain["filename"],
+                        str(len(st.session_state.messages))
+                    )
                 
                 st.markdown(jawaban)
                 st.session_state.messages.append({
                     "role": "assistant",
                     "content": jawaban,
-                    "image_bytes": hasil_gambar
+                    "design_html": hasil_desain
                 })
                 st.session_state.sdk_history = history_baru
                 st.rerun()
