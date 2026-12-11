@@ -1,11 +1,19 @@
 import os
 import time
+import uuid
 import streamlit as st
 import streamlit.components.v1 as components
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
-from memory_manager import load_memori, simpan_fakta_baru, hapus_fakta_lama
+from memory_manager import (
+    load_memori,
+    simpan_fakta_baru,
+    hapus_fakta_lama,
+    load_semua_sesi,
+    save_sesi,
+    hapus_sesi,
+)
 
 load_dotenv()
 
@@ -25,14 +33,14 @@ DAFTAR_MODEL = [
     "gemini-2.5-flash"
 ]
 
-# --- TOOL CANVAS DESIGNER (HTML/CSS + AUTO PNG DOWNLOAD) ---
+# --- TOOL CANVAS DESIGNER ---
 def render_desain_banner(kode_html_css: str, judul_desain: str = "desain_si_alam") -> str:
     """Merender desain visual (banner, poster, kartu ucapan, sertifikat, spanduk) menggunakan HTML & CSS modern yang tajam, presisi, dan bebas typo.
     Gunakan fungsi ini SETIAP KALI user meminta dibuatkan desain banner, poster, spanduk, kartu, atau visual grafis yang mengandung teks.
 
     Args:
-        kode_html_css: Kode HTML & CSS lengkap (termasuk Google Fonts jika perlu) untuk elemen desain utama berukuran proporsional (misal width: 100%; aspect-ratio: 16/9 atau 4/5, padding rapi, gradasi elegan, tipografi tegas). Jangan sertakan tag <html> atau <body>, cukup langsung <style> dan <div id="canvas-area">...</div>.
-        judul_desain: Nama file singkat tanpa spasi untuk tombol download PNG (contoh: banner_selamat_datang).
+        kode_html_css: Kode HTML & CSS lengkap untuk elemen desain utama (width: 100%; height: 370px). Jangan sertakan tag <html> atau <body>, cukup <style> dan <div id="canvas-area">...</div>.
+        judul_desain: Nama file singkat tanpa spasi untuk tombol download PNG.
     """
     st.session_state.generated_html = {
         "code": kode_html_css,
@@ -41,7 +49,6 @@ def render_desain_banner(kode_html_css: str, judul_desain: str = "desain_si_alam
     return "Desain banner/poster HD telah berhasil dirender ke layar user lengkap dengan tombol Download PNG."
 
 def tampilkan_canvas_dengan_download(html_code: str, filename: str, uid: str):
-    """Membungkus HTML desain user dengan html2canvas agar bisa di-download langsung jadi file PNG."""
     full_widget = f"""
     <!DOCTYPE html>
     <html>
@@ -107,7 +114,7 @@ def get_web_chat_config() -> types.GenerateContentConfig:
         "ATURAN TOOLS:\n"
         "1. Jika user memberi fakta baru atau minta 'catat'/'inget', panggil `simpan_fakta_baru`.\n"
         "2. Jika user minta dibuatkan desain banner, poster, spanduk, atau kartu ucapan, WAJIB panggil tool `render_desain_banner`. "
-        "Buat kode HTML + CSS yang SANGAT ESTETIK, profesional, modern, pakai Google Fonts (seperti Poppins/Playfair Display/Montserrat), warna gradasi mewah, ornamen geometris CSS yang rapi, dan pastikan seluruh teks bahasa Indonesia ejaannya 100% tepat dan kontras terbaca jelas. Atur container utama dengan width: 100%; height: 370px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 32px.\n"
+        "Buat kode HTML + CSS yang SANGAT ESTETIK, profesional, modern, pakai Google Fonts, warna gradasi mewah, dan pastikan seluruh teks bahasa Indonesia ejaannya 100% tepat. Atur container utama dengan width: 100%; height: 370px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 32px.\n"
         "3. Gunakan daftar FAKTA PERMANEN berikut dalam percakapan:\n"
         f"{daftar_fakta}"
     )
@@ -117,6 +124,18 @@ def get_web_chat_config() -> types.GenerateContentConfig:
         temperature=0.7,
         tools=[simpan_fakta_baru, hapus_fakta_lama, render_desain_banner],
     )
+
+def bangun_ulang_history_sdk(messages_list: list[dict]) -> list[types.Content]:
+    """Memulihkan konteks percakapan dari JSON agar Si Alam nyambung saat lanjut chat lama."""
+    history = []
+    for m in messages_list:
+        role = "user" if m["role"] == "user" else "model"
+        teks = m.get("content", "").strip()
+        if teks:
+            history.append(
+                types.Content(role=role, parts=[types.Part.from_text(text=teks)])
+            )
+    return history
 
 def kirim_dengan_auto_retry(isi_pesan, history_sekarang):
     error_terakhir = None
@@ -142,31 +161,63 @@ def kirim_dengan_auto_retry(isi_pesan, history_sekarang):
                     raise e
     raise error_terakhir
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "sdk_history" not in st.session_state:
-    st.session_state.sdk_history = []
+# --- INISIALISASI SESI AKTIF ---
+semua_sesi = load_semua_sesi()
+
+if "current_session_id" not in st.session_state:
+    if semua_sesi:
+        # Otomatis buka sesi terakhir yang tersimpan saat web baru dibuka/refresh
+        id_terakhir = list(semua_sesi.keys())[-1]
+        st.session_state.current_session_id = id_terakhir
+        st.session_state.messages = semua_sesi[id_terakhir]["messages"]
+        st.session_state.sdk_history = bangun_ulang_history_sdk(st.session_state.messages)
+    else:
+        st.session_state.current_session_id = str(uuid.uuid4())[:8]
+        st.session_state.messages = []
+        st.session_state.sdk_history = []
+
 if "generated_html" not in st.session_state:
     st.session_state.generated_html = None
 
-# Sidebar: Buku Takdir
+# --- SIDEBAR: RIWAYAT CHAT & BUKU TAKDIR ---
 with st.sidebar:
-    st.header("🧠 Buku Takdir (Sinkron)")
-    st.caption("Otomatis terisi saat lo cerita di Chat:")
-    
-    for item in load_memori():
-        st.info(f"📌 {item}")
-
-    if st.button("🔄 Sinkronkan Buku Takdir", use_container_width=True):
-        st.rerun()
-
-    st.divider()
-    if st.button("🗑️ Bersihkan Layar Chat", use_container_width=True):
+    if st.button("➕ Chat Baru", type="primary", use_container_width=True):
+        st.session_state.current_session_id = str(uuid.uuid4())[:8]
         st.session_state.messages = []
         st.session_state.sdk_history = []
         st.rerun()
 
-# Tampilkan riwayat chat di layar
+    st.subheader("💬 Riwayat Obrolan")
+    if not semua_sesi:
+        st.caption("Belum ada riwayat tersimpan.")
+    else:
+        # Tampilkan urutan terbaru di atas
+        for sid, data_sesi in reversed(list(semua_sesi.items())):
+            col1, col2 = st.columns([5, 1])
+            is_active = (sid == st.session_state.current_session_id)
+            label_tombol = f"{'🟢' if is_active else '💭'} {data_sesi['title']}"
+            
+            with col1:
+                if st.button(label_tombol, key=f"open_{sid}", use_container_width=True):
+                    st.session_state.current_session_id = sid
+                    st.session_state.messages = data_sesi["messages"]
+                    st.session_state.sdk_history = bangun_ulang_history_sdk(data_sesi["messages"])
+                    st.rerun()
+            with col2:
+                if st.button("🗑️", key=f"del_{sid}", help="Hapus obrolan ini"):
+                    hapus_sesi(sid)
+                    if is_active:
+                        st.session_state.current_session_id = str(uuid.uuid4())[:8]
+                        st.session_state.messages = []
+                        st.session_state.sdk_history = []
+                    st.rerun()
+
+    st.divider()
+    st.subheader("🧠 Buku Takdir (Sinkron)")
+    for item in load_memori():
+        st.info(f"📌 {item}")
+
+# --- TAMPILKAN ISI CHAT AKTIF ---
 for idx, msg in enumerate(st.session_state.messages):
     with st.chat_message(msg["role"]):
         if msg.get("file_name"):
@@ -177,12 +228,12 @@ for idx, msg in enumerate(st.session_state.messages):
             tampilkan_canvas_dengan_download(
                 msg["design_html"]["code"],
                 msg["design_html"]["filename"],
-                str(idx)
+                f"{st.session_state.current_session_id}_{idx}"
             )
         if msg.get("content"):
             st.markdown(msg["content"])
 
-# Input Chat + Tombol Upload File
+# --- INPUT CHAT + UPLOAD FILE ---
 submission = st.chat_input(
     "Ketik pesan, minta buatin desain banner, atau upload file...",
     accept_file=True,
@@ -231,7 +282,7 @@ if submission:
         st.markdown(prompt_text)
 
     with st.chat_message("assistant"):
-        with st.spinner("Si Alam sedang meracik jawaban & desain..."):
+        with st.spinner("Si Alam sedang meracik jawaban..."):
             try:
                 st.session_state.generated_html = None
                 jawaban, history_baru = kirim_dengan_auto_retry(
@@ -244,7 +295,7 @@ if submission:
                     tampilkan_canvas_dengan_download(
                         hasil_desain["code"],
                         hasil_desain["filename"],
-                        str(len(st.session_state.messages))
+                        f"{st.session_state.current_session_id}_{len(st.session_state.messages)}"
                     )
                 
                 st.markdown(jawaban)
@@ -254,6 +305,13 @@ if submission:
                     "design_html": hasil_desain
                 })
                 st.session_state.sdk_history = history_baru
+
+                # Simpan permanen ke riwayat_chat.json
+                judul_sesi = st.session_state.messages[0]["content"][:32]
+                if len(st.session_state.messages[0]["content"]) > 32:
+                    judul_sesi += "..."
+                save_sesi(st.session_state.current_session_id, judul_sesi, st.session_state.messages)
+
                 st.rerun()
                 
             except Exception as e:

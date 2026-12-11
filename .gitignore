@@ -3,3 +3,4 @@ venv/
 __pycache__/
 *.pyc
 memori_alam.json
+riwayat_chat.json
