@@ -1,6 +1,7 @@
 import os
 import time
 import uuid
+import urllib.parse
 import requests
 import streamlit as st
 from dotenv import load_dotenv
@@ -33,7 +34,7 @@ DAFTAR_MODEL = [
     "gemini-2.5-flash"
 ]
 
-# --- TOOL PEMBUAT GAMBAR HUGGING FACE (FLUX.1-SCHNELL) ---
+# --- TOOL PEMBUAT GAMBAR MULTI-ENGINE (HF FLUX -> HF SDXL -> POLLINATIONS) ---
 def buat_gambar_ai(deskripsi_gambar_inggris: str) -> str:
     """Menghasilkan atau membuat gambar baru dari deskripsi teks (poster, banner, ilustrasi, foto, logo, desain grafis).
     Gunakan fungsi ini SETIAP KALI user meminta dibuatkan gambar, desain visual, banner, poster, atau ilustrasi.
@@ -42,37 +43,50 @@ def buat_gambar_ai(deskripsi_gambar_inggris: str) -> str:
         deskripsi_gambar_inggris: Deskripsi visual yang sangat detail dalam bahasa Inggris (gaya desain, komposisi, pencahayaan, warna). Jika ada teks/tulisan di dalam desain, wajib diapit tanda kutip ganda seperti text "SELAMAT DATANG".
     """
     hf_token = os.getenv("HF_TOKEN")
-    if not hf_token:
-        return "Gagal: HF_TOKEN belum diatur di .env atau Streamlit Secrets."
+    log_error = []
 
-    api_url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-    headers = {
-        "Authorization": f"Bearer {hf_token}",
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "inputs": deskripsi_gambar_inggris,
-        "parameters": {
-            "width": 1024,
-            "height": 576
+    # 1. Jalur Utama: Hugging Face FLUX.1-schnell & SDXL
+    if hf_token:
+        hf_models = [
+            "black-forest-labs/FLUX.1-schnell",
+            "stabilityai/stable-diffusion-xl-base-1.0"
+        ]
+        headers = {
+            "Authorization": f"Bearer {hf_token}",
+            "Content-Type": "application/json"
         }
-    }
+        payload = {"inputs": deskripsi_gambar_inggris}
 
+        for model_id in hf_models:
+            api_url = f"https://router.huggingface.co/hf-inference/models/{model_id}"
+            try:
+                res = requests.post(api_url, headers=headers, json=payload, timeout=45)
+                if res.status_code == 200 and res.headers.get("content-type", "").startswith("image/"):
+                    st.session_state.generated_image_bytes = res.content
+                    return f"Gambar berhasil dibuat menggunakan {model_id} dan sudah ditampilkan ke layar user."
+                elif res.status_code == 503:
+                    time.sleep(4)
+                    res = requests.post(api_url, headers=headers, json=payload, timeout=45)
+                    if res.status_code == 200 and res.headers.get("content-type", "").startswith("image/"):
+                        st.session_state.generated_image_bytes = res.content
+                        return f"Gambar berhasil dibuat menggunakan {model_id} dan sudah ditampilkan ke layar user."
+                log_error.append(f"{model_id} ({res.status_code}): {res.text[:80]}")
+            except Exception as e:
+                log_error.append(f"{model_id}: {str(e)}")
+
+    # 2. Jalur Cadangan Otomatis: Pollinations Flux
     try:
-        response = requests.post(api_url, headers=headers, json=payload, timeout=60)
-        if response.status_code == 200:
-            st.session_state.generated_image_bytes = response.content
-            return "Gambar berhasil dibuat menggunakan FLUX.1 dan sudah ditampilkan ke layar user."
-        elif response.status_code == 503:
-            # Model sedang cold-start, tunggu sebentar lalu coba sekali lagi
-            time.sleep(5)
-            response = requests.post(api_url, headers=headers, json=payload, timeout=60)
-            if response.status_code == 200:
-                st.session_state.generated_image_bytes = response.content
-                return "Gambar berhasil dibuat menggunakan FLUX.1 dan sudah ditampilkan ke layar user."
-        return f"Server Hugging Face merespons kode {response.status_code}: {response.text[:150]}"
+        prompt_encoded = urllib.parse.quote(deskripsi_gambar_inggris)
+        fallback_url = f"https://image.pollinations.ai/prompt/{prompt_encoded}?width=1280&height=720&model=flux&nologo=true"
+        res_fb = requests.get(fallback_url, timeout=45)
+        if res_fb.status_code == 200 and res_fb.content:
+            st.session_state.generated_image_bytes = res_fb.content
+            return "Gambar berhasil dibuat melalui jalur cadangan dan sudah ditampilkan ke layar user."
+        log_error.append(f"Fallback ({res_fb.status_code})")
     except Exception as e:
-        return f"Gagal menghubungi server gambar: {e}"
+        log_error.append(f"Fallback: {str(e)}")
+
+    return f"Semua server gambar gagal merespons. Detail teknis: {' | '.join(log_error)}"
 
 def get_web_chat_config() -> types.GenerateContentConfig:
     memori_terkini = load_memori()
@@ -85,7 +99,8 @@ def get_web_chat_config() -> types.GenerateContentConfig:
         "ATURAN TOOLS:\n"
         "1. Jika user memberi fakta baru atau minta 'catat'/'inget', panggil `simpan_fakta_baru`.\n"
         "2. Jika user minta dibuatkan gambar, banner, poster, logo, atau ilustrasi, WAJIB panggil tool `buat_gambar_ai`. "
-        "Tulis `deskripsi_gambar_inggris` dengan sangat detail dalam bahasa Inggris (misalnya: 'professional modern event banner graphic design, clean typography, rich navy blue and gold geometric accents, 3D lighting, high resolution, with bold clear text \"SELAMAT DATANG\" centered').\n"
+        "Tulis `deskripsi_gambar_inggris` dengan sangat detail dalam bahasa Inggris (misalnya: 'professional modern event banner graphic design, clean typography, rich navy blue and gold geometric accents, 3D lighting, high resolution, with bold clear text \"SELAMAT DATANG\" centered'). "
+        "Jika tool mengembalikan pesan gagal, sampaikan detail teknisnya ke user agar mudah diperbaiki.\n"
         "3. Gunakan daftar FAKTA PERMANEN berikut dalam percakapan:\n"
         f"{daftar_fakta}"
     )
