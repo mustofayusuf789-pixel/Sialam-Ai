@@ -1,8 +1,8 @@
 import os
 import time
 import uuid
+import requests
 import streamlit as st
-import streamlit.components.v1 as components
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -19,7 +19,7 @@ load_dotenv()
 
 st.set_page_config(page_title="Si Alam - AI Assistant", page_icon="🌌", layout="centered")
 st.title("🌌 Si Alam")
-st.caption("Sang Pengendali Alam Semesta • Auto-Memory, Multimodal & Canvas Designer")
+st.caption("Sang Pengendali Alam Semesta • Auto-Memory, Multimodal & FLUX Image Gen")
 
 @st.cache_resource
 def get_client():
@@ -33,75 +33,46 @@ DAFTAR_MODEL = [
     "gemini-2.5-flash"
 ]
 
-# --- TOOL CANVAS DESIGNER ---
-def render_desain_banner(kode_html_css: str, judul_desain: str = "desain_si_alam") -> str:
-    """Merender desain visual (banner, poster, kartu ucapan, sertifikat, spanduk) menggunakan HTML & CSS modern yang tajam, presisi, dan bebas typo.
-    Gunakan fungsi ini SETIAP KALI user meminta dibuatkan desain banner, poster, spanduk, kartu, atau visual grafis yang mengandung teks.
+# --- TOOL PEMBUAT GAMBAR HUGGING FACE (FLUX.1-SCHNELL) ---
+def buat_gambar_ai(deskripsi_gambar_inggris: str) -> str:
+    """Menghasilkan atau membuat gambar baru dari deskripsi teks (poster, banner, ilustrasi, foto, logo, desain grafis).
+    Gunakan fungsi ini SETIAP KALI user meminta dibuatkan gambar, desain visual, banner, poster, atau ilustrasi.
 
     Args:
-        kode_html_css: Kode HTML & CSS lengkap untuk elemen desain utama (width: 100%; height: 370px). Jangan sertakan tag <html> atau <body>, cukup <style> dan <div id="canvas-area">...</div>.
-        judul_desain: Nama file singkat tanpa spasi untuk tombol download PNG.
+        deskripsi_gambar_inggris: Deskripsi visual yang sangat detail dalam bahasa Inggris (gaya desain, komposisi, pencahayaan, warna). Jika ada teks/tulisan di dalam desain, wajib diapit tanda kutip ganda seperti text "SELAMAT DATANG".
     """
-    st.session_state.generated_html = {
-        "code": kode_html_css,
-        "filename": judul_desain
+    hf_token = os.getenv("HF_TOKEN")
+    if not hf_token:
+        return "Gagal: HF_TOKEN belum diatur di .env atau Streamlit Secrets."
+
+    api_url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+    headers = {
+        "Authorization": f"Bearer {hf_token}",
+        "Content-Type": "application/json"
     }
-    return "Desain banner/poster HD telah berhasil dirender ke layar user lengkap dengan tombol Download PNG."
+    payload = {
+        "inputs": deskripsi_gambar_inggris,
+        "parameters": {
+            "width": 1024,
+            "height": 576
+        }
+    }
 
-def tampilkan_canvas_dengan_download(html_code: str, filename: str, uid: str):
-    full_widget = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <meta charset="UTF-8">
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-        <style>
-            * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-            body {{ background: transparent; font-family: system-ui, -apple-system, sans-serif; }}
-            #capture-wrapper {{
-                width: 100%;
-                overflow: hidden;
-                border-radius: 12px;
-                box-shadow: 0 8px 24px rgba(0,0,0,0.15);
-            }}
-            .btn-dl {{
-                margin-top: 10px;
-                padding: 8px 16px;
-                background: #ff4b4b;
-                color: white;
-                border: none;
-                border-radius: 8px;
-                font-size: 14px;
-                font-weight: 600;
-                cursor: pointer;
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-            }}
-            .btn-dl:hover {{ background: #e03e3e; }}
-        </style>
-    </head>
-    <body>
-        <div id="capture-wrapper">
-            {html_code}
-        </div>
-        <button class="btn-dl" onclick="downloadPNG()">⬇️ Download PNG (HD)</button>
-
-        <script>
-            function downloadPNG() {{
-                const target = document.getElementById('capture-wrapper');
-                html2canvas(target, {{ scale: 2, useCORS: true }}).then(canvas => {{
-                    const link = document.createElement('a');
-                    link.download = '{filename}_{uid}.png';
-                    link.href = canvas.toDataURL('image/png');
-                    link.click();
-                }});
-            }}
-        </script>
-    </body>
-    </html>
-    """
-    components.html(full_widget, height=440, scrolling=False)
+    try:
+        response = requests.post(api_url, headers=headers, json=payload, timeout=60)
+        if response.status_code == 200:
+            st.session_state.generated_image_bytes = response.content
+            return "Gambar berhasil dibuat menggunakan FLUX.1 dan sudah ditampilkan ke layar user."
+        elif response.status_code == 503:
+            # Model sedang cold-start, tunggu sebentar lalu coba sekali lagi
+            time.sleep(5)
+            response = requests.post(api_url, headers=headers, json=payload, timeout=60)
+            if response.status_code == 200:
+                st.session_state.generated_image_bytes = response.content
+                return "Gambar berhasil dibuat menggunakan FLUX.1 dan sudah ditampilkan ke layar user."
+        return f"Server Hugging Face merespons kode {response.status_code}: {response.text[:150]}"
+    except Exception as e:
+        return f"Gagal menghubungi server gambar: {e}"
 
 def get_web_chat_config() -> types.GenerateContentConfig:
     memori_terkini = load_memori()
@@ -113,8 +84,8 @@ def get_web_chat_config() -> types.GenerateContentConfig:
         "Gunakan bahasa Indonesia sehari-hari yang natural.\n\n"
         "ATURAN TOOLS:\n"
         "1. Jika user memberi fakta baru atau minta 'catat'/'inget', panggil `simpan_fakta_baru`.\n"
-        "2. Jika user minta dibuatkan desain banner, poster, spanduk, atau kartu ucapan, WAJIB panggil tool `render_desain_banner`. "
-        "Buat kode HTML + CSS yang SANGAT ESTETIK, profesional, modern, pakai Google Fonts, warna gradasi mewah, dan pastikan seluruh teks bahasa Indonesia ejaannya 100% tepat. Atur container utama dengan width: 100%; height: 370px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 32px.\n"
+        "2. Jika user minta dibuatkan gambar, banner, poster, logo, atau ilustrasi, WAJIB panggil tool `buat_gambar_ai`. "
+        "Tulis `deskripsi_gambar_inggris` dengan sangat detail dalam bahasa Inggris (misalnya: 'professional modern event banner graphic design, clean typography, rich navy blue and gold geometric accents, 3D lighting, high resolution, with bold clear text \"SELAMAT DATANG\" centered').\n"
         "3. Gunakan daftar FAKTA PERMANEN berikut dalam percakapan:\n"
         f"{daftar_fakta}"
     )
@@ -122,11 +93,10 @@ def get_web_chat_config() -> types.GenerateContentConfig:
     return types.GenerateContentConfig(
         system_instruction=system_instruction,
         temperature=0.7,
-        tools=[simpan_fakta_baru, hapus_fakta_lama, render_desain_banner],
+        tools=[simpan_fakta_baru, hapus_fakta_lama, buat_gambar_ai],
     )
 
 def bangun_ulang_history_sdk(messages_list: list[dict]) -> list[types.Content]:
-    """Memulihkan konteks percakapan dari JSON agar Si Alam nyambung saat lanjut chat lama."""
     history = []
     for m in messages_list:
         role = "user" if m["role"] == "user" else "model"
@@ -166,7 +136,6 @@ semua_sesi = load_semua_sesi()
 
 if "current_session_id" not in st.session_state:
     if semua_sesi:
-        # Otomatis buka sesi terakhir yang tersimpan saat web baru dibuka/refresh
         id_terakhir = list(semua_sesi.keys())[-1]
         st.session_state.current_session_id = id_terakhir
         st.session_state.messages = semua_sesi[id_terakhir]["messages"]
@@ -176,8 +145,8 @@ if "current_session_id" not in st.session_state:
         st.session_state.messages = []
         st.session_state.sdk_history = []
 
-if "generated_html" not in st.session_state:
-    st.session_state.generated_html = None
+if "generated_image_bytes" not in st.session_state:
+    st.session_state.generated_image_bytes = None
 
 # --- SIDEBAR: RIWAYAT CHAT & BUKU TAKDIR ---
 with st.sidebar:
@@ -191,7 +160,6 @@ with st.sidebar:
     if not semua_sesi:
         st.caption("Belum ada riwayat tersimpan.")
     else:
-        # Tampilkan urutan terbaru di atas
         for sid, data_sesi in reversed(list(semua_sesi.items())):
             col1, col2 = st.columns([5, 1])
             is_active = (sid == st.session_state.current_session_id)
@@ -223,19 +191,21 @@ for idx, msg in enumerate(st.session_state.messages):
         if msg.get("file_name"):
             st.caption(f"📎 Lampiran: **{msg['file_name']}**")
         if msg.get("image_bytes"):
-            st.image(msg["image_bytes"], width=300)
-        if msg.get("design_html"):
-            tampilkan_canvas_dengan_download(
-                msg["design_html"]["code"],
-                msg["design_html"]["filename"],
-                f"{st.session_state.current_session_id}_{idx}"
-            )
+            st.image(msg["image_bytes"], use_container_width=True)
+            if msg["role"] == "assistant":
+                st.download_button(
+                    label="⬇️ Download Gambar (HD)",
+                    data=msg["image_bytes"],
+                    file_name=f"si_alam_{st.session_state.current_session_id}_{idx}.png",
+                    mime="image/png",
+                    key=f"dl_{st.session_state.current_session_id}_{idx}"
+                )
         if msg.get("content"):
             st.markdown(msg["content"])
 
 # --- INPUT CHAT + UPLOAD FILE ---
 submission = st.chat_input(
-    "Ketik pesan, minta buatin desain banner, atau upload file...",
+    "Ketik pesan, minta buatin gambar, atau upload file...",
     accept_file=True,
     file_type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "csv", "py", "php", "js"]
 )
@@ -282,31 +252,26 @@ if submission:
         st.markdown(prompt_text)
 
     with st.chat_message("assistant"):
-        with st.spinner("Si Alam sedang meracik jawaban..."):
+        with st.spinner("Si Alam sedang meracik jawaban & gambar..."):
             try:
-                st.session_state.generated_html = None
+                st.session_state.generated_image_bytes = None
                 jawaban, history_baru = kirim_dengan_auto_retry(
                     isi_pesan_gemini,
                     st.session_state.sdk_history
                 )
                 
-                hasil_desain = st.session_state.generated_html
-                if hasil_desain:
-                    tampilkan_canvas_dengan_download(
-                        hasil_desain["code"],
-                        hasil_desain["filename"],
-                        f"{st.session_state.current_session_id}_{len(st.session_state.messages)}"
-                    )
+                hasil_gambar = st.session_state.generated_image_bytes
+                if hasil_gambar:
+                    st.image(hasil_gambar, use_container_width=True)
                 
                 st.markdown(jawaban)
                 st.session_state.messages.append({
                     "role": "assistant",
                     "content": jawaban,
-                    "design_html": hasil_desain
+                    "image_bytes": hasil_gambar
                 })
                 st.session_state.sdk_history = history_baru
 
-                # Simpan permanen ke riwayat_chat.json
                 judul_sesi = st.session_state.messages[0]["content"][:32]
                 if len(st.session_state.messages[0]["content"]) > 32:
                     judul_sesi += "..."
